@@ -25,16 +25,13 @@ def split(text, size=300, overlap=50):
         if start + size >= len(words):
             break
 
-with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
-    register_vector(conn)
-    for path in (BASE.parent / "data").iterdir():
-        if path.suffix.lower() not in (".pdf", ".md"):
-            continue
-        rows = [(page, chunk) for page, text in read_pages(path) for chunk in split(text)]
-        if not rows:
-            print(f"Skipped {path.name}: no text found")
-            continue
-        vectors = list(model.embed([chunk for _, chunk in rows]))
+def add_document(path):
+    rows = [(page, chunk) for page, text in read_pages(path) for chunk in split(text)]
+    if not rows:
+        return 0
+    vectors = list(model.embed([chunk for _, chunk in rows]))
+    with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
+        register_vector(conn)
         conn.execute("DELETE FROM documents WHERE name = %s", (path.name,))
         doc_id = conn.execute(
             "INSERT INTO documents (name) VALUES (%s) RETURNING id", (path.name,)
@@ -44,4 +41,9 @@ with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
                 "INSERT INTO chunks (document_id, page, content, embedding) VALUES (%s, %s, %s, %s)",
                 (doc_id, page, chunk, vector),
             )
-        print(f"{path.name}: {len(rows)} chunks")
+    return len(rows)
+
+if __name__ == "__main__":
+    for path in (BASE.parent / "data").iterdir():
+        if path.suffix.lower() in (".pdf", ".md"):
+            print(f"{path.name}: {add_document(path)} chunks")
